@@ -1,0 +1,178 @@
+/**
+ * Object storage behind S3-compatible env vars, with local disk as the fallback.
+ * Replaces @vercel/blob. API mirrors the subset that was used: put() and list().
+ *
+ * S3 mode (all required): S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, S3_PUBLIC_BASE_URL
+ *   (S3_REGION optional, default "auto" for Cloudflare R2). Objects are served from S3_PUBLIC_BASE_URL.
+ * Local mode (default): files under LOCAL_STORAGE_DIR (default ./.data/uploads), served by /api/files/*,
+ *   public URL base = LOCAL_STORAGE_PUBLIC_BASE_URL or NEXT_PUBLIC_APP_URL.
+ */
+import { randomBytes } from "node:crypto";
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import {
+  S3Client,
+  PutObjectCommand,
+  ListObjectsV2Command,
+} from "@aws-sdk/client-s3";
+
+export interface StoredObject {
+  url: string;
+  pathname: string;
+}
+
+export interface ListedObject extends StoredObject {
+  uploadedAt: Date;
+}
+
+type PutBody = Blob | ArrayBuffer | Uint8Array | Buffer | string;
+
+function s3Config() {
+  const endpoint = process.env.S3_ENDPOINT?.trim();
+  const bucket = process.env.S3_BUCKET?.trim();
+  const accessKeyId = process.env.S3_ACCESS_KEY_ID?.trim();
+  const secretAccessKey = process.env.S3_SECRET_ACCESS_KEY?.trim();
+  const publicBase = process.env.S3_PUBLIC_BASE_URL?.trim();
+  if (!endpoint || !bucket || !accessKeyId || !secretAccessKey || !publicBase) {
+    return null;
+  }
+  return {
+    endpoint,
+    bucket,
+    accessKeyId,
+    secretAccessKey,
+    publicBase: publicBase.replace(/\/+$/, ""),
+    region: process.env.S3_REGION?.trim() || "auto",
+  };
+}
+
+let cachedClient: { key: string; client: S3Client } | null = null;
+function s3Client(cfg: NonNullable<ReturnType<typeof s3Config>>): S3Client {
+  const key = `${cfg.endpoint}|${cfg.bucket}|${cfg.accessKeyId}`;
+  if (!cachedClient || cachedClient.key !== key) {
+    cachedClient = {
+      key,
+      client: new S3Client({
+        endpoint: cfg.endpoint,
+        region: cfg.region,
+        forcePathStyle: true,
+        credentials: {
+          accessKeyId: cfg.accessKeyId,
+          secretAccessKey: cfg.secretAccessKey,
+        },
+      }),
+    };
+  }
+  return cachedClient.client;
+}
+
+function localDir(): string {
+  return path.resolve(process.env.LOCAL_STORAGE_DIR?.trim() || "./.data/uploads");
+}
+
+export function resolveLocalPath(pathname: string): string | null {
+  const root = localDir();
+  const full = path.resolve(root, pathname);
+  return full === root || full.startsWith(root + path.sep) ? full : null;
+}
+
+function localPublicBase(): string {
+  const base =
+    process.env.LOCAL_STORAGE_PUBLIC_BASE_URL?.trim() ||
+    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
+    "";
+  return `${base.replace(/\/+$/, "")}/api/files`;
+}
+
+function withSuffix(pathname: string): string {
+  const suffix = randomBytes(4).toString("hex");
+  const dot = pathname.lastIndexOf(".");
+  const slash = pathname.lastIndexOf("/");
+  return dot > slash
+    ? `${pathname.slice(0, dot)}-${suffix}${pathname.slice(dot)}`
+    : `${pathname}-${suffix}`;
+}
+
+async function toBuffer(body: PutBody): Promise<Buffer> {
+  if (typeof body === "string") return Buffer.from(body);
+  if (body instanceof Blob) return Buffer.from(await body.arrayBuffer());
+  if (body instanceof ArrayBuffer) return Buffer.from(body);
+  return Buffer.from(body);
+}
+
+export async function put(
+  pathname: string,
+  body: PutBody,
+  options: { access?: "public"; addRandomSuffix?: boolean; contentType?: string } = {}
+): Promise<StoredObject> {
+  const key = (options.addRandomSuffix ? withSuffix(pathname) : pathname).replace(/^\/+/, "");
+  const data = await toBuffer(body);
+  const cfg = s3Config();
+  if (cfg) {
+    await s3Client(cfg).send(
+      new PutObjectCommand({
+        Bucket: cfg.bucket,
+        Key: key,
+        Body: data,
+        ContentType: options.contentType,
+      })
+    );
+    return { url: `${cfg.publicBase}/${key}`, pathname: key };
+  }
+  const full = resolveLocalPath(key);
+  if (!full) throw new Error("invalid storage path");
+  await fs.mkdir(path.dirname(full), { recursive: true });
+  await fs.writeFile(full, data);
+  return { url: `${localPublicBase()}/${key}`, pathname: key };
+}
+
+export async function list(options: {
+  prefix?: string;
+  cursor?: string;
+  limit?: number;
+}): Promise<{ blobs: ListedObject[]; hasMore: boolean; cursor?: string }> {
+  const prefix = options.prefix ?? "";
+  const cfg = s3Config();
+  if (cfg) {
+    const res = await s3Client(cfg).send(
+      new ListObjectsV2Command({
+        Bucket: cfg.bucket,
+        Prefix: prefix,
+        ContinuationToken: options.cursor,
+        MaxKeys: options.limit ?? 1000,
+      })
+    );
+    return {
+      blobs: (res.Contents ?? []).flatMap((o) =>
+        o.Key
+          ? [{ pathname: o.Key, url: `${cfg.publicBase}/${o.Key}`, uploadedAt: o.LastModified ?? new Date(0) }]
+          : []
+      ),
+      hasMore: Boolean(res.IsTruncated),
+      cursor: res.NextContinuationToken,
+    };
+  }
+  const root = localDir();
+  const blobs: ListedObject[] = [];
+  async function walk(dir: string): Promise<void> {
+    let entries;
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) await walk(full);
+      else {
+        const rel = path.relative(root, full).split(path.sep).join("/");
+        if (rel.startsWith(prefix)) {
+          const st = await fs.stat(full);
+          blobs.push({ pathname: rel, url: `${localPublicBase()}/${rel}`, uploadedAt: st.mtime });
+        }
+      }
+    }
+  }
+  await walk(root);
+  return { blobs, hasMore: false };
+}
