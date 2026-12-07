@@ -7,7 +7,7 @@
  * Local mode (default): files under LOCAL_STORAGE_DIR (default ./.data/uploads), served by /api/files/*,
  *   public URL base = LOCAL_STORAGE_PUBLIC_BASE_URL or NEXT_PUBLIC_APP_URL.
  */
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import {
@@ -84,6 +84,35 @@ function localPublicBase(): string {
   return `${base.replace(/\/+$/, "")}/api/files`;
 }
 
+/**
+ * What belongs to one person (their spoken sessions, their pictures) is never put in the public bucket. It is kept on
+ * this server and handed out as a link that is signed and stops working. voice/lessons/ is shared content and stays public.
+ */
+export function isPrivate(key: string): boolean {
+  return /^(voice\/(?!lessons\/)|moments\/)/.test(key);
+}
+
+export const PRIVATE_LINK_SECONDS = 3600;
+
+function signature(key: string, expires: number): string {
+  const secret = process.env.VOICE_SESSION_SECRET?.trim() || process.env.CLERK_SECRET_KEY?.trim();
+  if (!secret) throw new Error("no secret to sign links with");
+  return createHmac("sha256", secret).update(`file-link:${key}:${expires}`).digest("base64url");
+}
+
+export function signedPath(key: string, now = Date.now()): string {
+  const expires = Math.floor(now / 1000) + PRIVATE_LINK_SECONDS;
+  return `${key}?e=${expires}&s=${signature(key, expires)}`;
+}
+
+export function linkIsValid(key: string, expires: string | null, given: string | null, now = Date.now()): boolean {
+  const until = Number(expires);
+  if (!given || !Number.isInteger(until) || until * 1000 < now) return false;
+  const wanted = Buffer.from(signature(key, until));
+  const got = Buffer.from(given);
+  return wanted.length === got.length && timingSafeEqual(wanted, got);
+}
+
 function withSuffix(pathname: string): string {
   const suffix = randomBytes(4).toString("hex");
   const dot = pathname.lastIndexOf(".");
@@ -107,7 +136,7 @@ export async function put(
 ): Promise<StoredObject> {
   const key = (options.addRandomSuffix ? withSuffix(pathname) : pathname).replace(/^\/+/, "");
   const data = await toBuffer(body);
-  const cfg = s3Config();
+  const cfg = isPrivate(key) ? null : s3Config();
   if (cfg) {
     await s3Client(cfg).send(
       new PutObjectCommand({
@@ -123,7 +152,7 @@ export async function put(
   if (!full) throw new Error("invalid storage path");
   await fs.mkdir(path.dirname(full), { recursive: true });
   await fs.writeFile(full, data);
-  return { url: `${localPublicBase()}/${key}`, pathname: key };
+  return { url: `${localPublicBase()}/${isPrivate(key) ? signedPath(key) : key}`, pathname: key };
 }
 
 export async function list(options: {
