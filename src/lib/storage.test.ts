@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { GET } from "@/app/api/files/[...path]/route";
-import { isPrivate, put } from "@/lib/storage";
+import { freshLinks, isPrivate, put } from "@/lib/storage";
 
 const read = (url: string, headers?: Record<string, string>) => {
   const parsed = new URL(url);
@@ -39,5 +39,15 @@ describe("a person's recordings", () => {
     expect((await read(stored.url.replace(/e=\d+/, "e=1000"))).status).toBe(404);
     const around = await GET(new Request("https://app.example/x"), { params: Promise.resolve({ path: ["static", "..", ...stored.pathname.split("/")] }) });
     expect(around.status).toBe(404);
+  });
+
+  it("are signed afresh whenever a stored reply is handed out again", async () => {
+    const stored = await put("voice/user_1/s/turn-2.mp3", "abc");
+    const kept = stored.url.split("?")[0];
+    const again = freshLinks({ turn: { assistant: { audioUrl: kept, other: "https://elsewhere.example/x.mp3" } }, list: [kept] });
+    expect((await read(again.turn.assistant.audioUrl)).status).toBe(200);
+    expect(again.list[0]).toBe(again.turn.assistant.audioUrl);
+    expect(again.turn.assistant.other).toBe("https://elsewhere.example/x.mp3");
+    expect((await read(kept)).status).toBe(404);
   });
 });

@@ -113,6 +113,23 @@ export function linkIsValid(key: string, expires: string | null, given: string |
   return wanted.length === got.length && timingSafeEqual(wanted, got);
 }
 
+/**
+ * Stored records keep a person's file as a plain, unsigned link (which opens nothing). Every time one is handed out again it is signed afresh here.
+ */
+export function freshLinks<T>(value: T, now = Date.now()): T {
+  const base = `${localPublicBase()}/`;
+  const walk = (v: unknown): unknown => {
+    if (typeof v === "string" && v.startsWith(base)) {
+      const key = v.slice(base.length).split("?")[0];
+      return isPrivate(key) ? `${base}${signedPath(key, now)}` : v;
+    }
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    return v;
+  };
+  return walk(value) as T;
+}
+
 function withSuffix(pathname: string): string {
   const suffix = randomBytes(4).toString("hex");
   const dot = pathname.lastIndexOf(".");

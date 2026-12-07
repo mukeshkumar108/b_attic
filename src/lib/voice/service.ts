@@ -1,3 +1,4 @@
+import { freshLinks } from "@/lib/storage";
 import { Prisma } from "@prisma/client";
 import type { User, VoiceFlow, VoiceSession, VoiceTurn } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -668,7 +669,7 @@ export async function startVoiceSession(params: {
       );
     }
     if (existing.startResponseJson) {
-      return { status: 200, body: existing.startResponseJson };
+      return { status: 200, body: freshLinks(existing.startResponseJson) };
     }
     throw new VoiceServiceError(
       "internal_error",
@@ -1491,12 +1492,12 @@ export async function processVoiceTurn(params: {
     }
 
     if (existingTurn.responseJson) {
-      return { status: 200, body: existingTurn.responseJson };
+      return { status: 200, body: freshLinks(existingTurn.responseJson) };
     }
 
     const lock = await acquireTurnFinalizeLock(existingTurn.id);
     if (lock.status === "finalized") {
-      return { status: 200, body: lock.turn.responseJson };
+      return { status: 200, body: freshLinks(lock.turn.responseJson) };
     }
     if (lock.status === "in_progress") {
       throw new VoiceServiceError(
@@ -1637,7 +1638,7 @@ export async function processVoiceTurn(params: {
           inputType: "audio",
           expiresAt: session.expiresAt,
         });
-        return { status: 200, body: replayBody };
+        return { status: 200, body: freshLinks(replayBody) };
       }
 
       if (responseMode === "final") {
@@ -1659,7 +1660,7 @@ export async function processVoiceTurn(params: {
       );
     }
     if (existingTurn.responseJson) {
-      return { status: 200, body: existingTurn.responseJson };
+      return { status: 200, body: freshLinks(existingTurn.responseJson) };
     }
     throw new VoiceServiceError("internal_error", 500, true, "Unable to replay turn response.");
   }
@@ -1798,7 +1799,7 @@ export async function endVoiceSession(params: {
       );
     }
     if (session.endResponseJson) {
-      return { status: 200, body: session.endResponseJson };
+      return { status: 200, body: freshLinks(session.endResponseJson) };
     }
     throw new VoiceServiceError("internal_error", 500, true, "Unable to replay end response.");
   }
