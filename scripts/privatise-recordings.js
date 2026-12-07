@@ -41,6 +41,11 @@ async function vercelItems(db) {
   const rows = await db.$queryRawUnsafe(`select "assistantAudioUrl" as t from "VoiceTurn" union all select "responseJson"::text from "VoiceTurn" union all select "startResponseJson"::text from "VoiceSession" union all select "endResponseJson"::text from "VoiceSession"`);
   const urls = new Set();
   for (const row of rows) for (const u of String(row.t || "").match(/https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com\/[^"\\\s]+/g) || []) urls.add(u);
+  // Once the database points at the private copies, the copy run's manifest (PRIOR=/path inside the container) says what came from there.
+  if (process.env.PRIOR && fs.existsSync(process.env.PRIOR)) {
+    const prior = JSON.parse(fs.readFileSync(process.env.PRIOR, "utf8").split("MANIFEST ")[1]);
+    for (const item of prior) if (item.from === "vercel") urls.add(`https://bzyjqxynkdf6bejz.public.blob.vercel-storage.com/${encodeURI(item.key)}`);
+  }
   return [...urls].map((url) => ({ url, key: decodeURIComponent(new URL(url).pathname.slice(1)), source: "vercel" })).filter((i) => PERSONAL.test(i.key) && !i.key.includes(".."));
 }
 
