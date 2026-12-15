@@ -460,3 +460,20 @@ OPENROUTER_MODEL=anthropic/claude-3-haiku-20240307
 All `dateLocal` values are in YYYY-MM-DD format and represent the date in the user's timezone.
 
 If `dateLocal` is not provided, it defaults to the current date in the user's configured timezone (or UTC if not set).
+
+
+---
+
+## Typed conversation through the shared Runtime
+
+### POST /chat
+
+An ordinary text conversation with Bluum, answered by the shared Companion Runtime (companion `bloom`). It uses the same person id, flow constitution and per-person directive as the streaming voice path, so what is understood in a spoken session is available here and the other way round.
+
+Env: `COMPANION_RUNTIME_URL`, `COMPANION_RUNTIME_PRODUCT_KEY` (a Runtime product key that can act only for `bloom`).
+
+**Request body:** `{ "conversationId": "<uuid>", "text": "...", "flow": "daytime", "timezone": "Europe/London", "history": [{"role": "user"|"assistant", "content": "..."}] }`. The app keeps the conversation and sends the recent messages (up to 40 are used). `{ "conversationId": "...", "end": true, "history": [...] }` closes the conversation so it is consolidated at once.
+
+**Response:** `{ "reply": "..." }`, or the standard error envelope (`503 llm_provider_error`, retryable, if the Runtime is unreachable).
+
+The older push-to-talk `/voice/session/*` routes are unchanged and still use their own prompts.
