@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { claimsFromBearer } from "@/lib/voice/connectToken";
-import { isModularFlow, loadFlowConstitution } from "@/lib/voice/connectPrompt";
+import { guidedExperienceFor, isModularFlow, loadFlowConstitution } from "@/lib/voice/connectPrompt";
 import { SESSION_GUARDRAILS } from "@/lib/voice/directive";
 import { personalise } from "@/lib/voice/personalise";
 
@@ -33,6 +33,8 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({
     history: [],
     session_routing: {},
+    // The host's facts about this call; the voice server hands them to the Runtime as trusted context.
+    trusted_context: guidedExperienceFor(claims.flow) ? { guided_experience: guidedExperienceFor(claims.flow) } : {},
     application_context: {
       context_type: "product-context-v1",
       character_constitution: [constitution, isModularFlow(claims.flow) ? null : SESSION_GUARDRAILS, directive].filter(Boolean).join("\n\n"),

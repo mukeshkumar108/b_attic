@@ -55,3 +55,13 @@ describe("a typed turn to the shared Runtime", () => {
     await expect(endRuntimeConversation({ userId: "u", conversationId: "c", history: [] }, vi.fn().mockRejectedValue(new Error("down")) as unknown as typeof fetch)).resolves.toBeUndefined();
   });
 });
+
+describe("guided experiences", () => {
+  it("the onboarding flow starts the welcome experience and is not sent twice", () => {
+    const p = buildTurnPayload({ ...base, flow: "onboarding" as const });
+    expect(p.trusted_user_context).toMatchObject({ guided_experience: "welcome" });
+    const daytime = buildTurnPayload(base);
+    expect(daytime.trusted_user_context).not.toHaveProperty("guided_experience");
+    expect(p.application_context.character_constitution.length).toBeLessThan(daytime.application_context.character_constitution.length + 4000);
+  });
+});

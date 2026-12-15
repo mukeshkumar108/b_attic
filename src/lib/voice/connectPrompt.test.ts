@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { composeModularPrompt, isModularFlow, loadFlowConstitution, MODULAR_FLOWS, stripOutputContract } from "@/lib/voice/connectPrompt";
+import { composeModularPrompt, guidedExperienceFor, isModularFlow, loadFlowConstitution, MODULAR_FLOWS, stripOutputContract } from "@/lib/voice/connectPrompt";
 
 describe("streaming flow prompts carry no output contract", () => {
   it("drops the OUTPUT FORMAT section and keeps what follows it", () => {
@@ -40,7 +40,7 @@ describe("modular flows", () => {
   });
 
   it("each flow has its own opening and closing, and none tells her to ask a closing question", () => {
-    for (const flow of MODULAR_FLOWS) {
+    for (const flow of MODULAR_FLOWS.filter((f) => !guidedExperienceFor(f))) {
       const prompt = loadFlowConstitution(flow);
       expect(prompt).toMatch(/Opening:/);
       expect(prompt).toMatch(/Closing:[\s\S]*ask no question/i);
@@ -68,5 +68,14 @@ describe("openings", () => {
     expect(kernelAndRules).toMatch(/Never open two sessions the same way/);
     expect(kernelAndRules).toMatch(/start of their day whatever the time on the clock, and never say "afternoon"/);
     expect(loadFlowConstitution("daytime")).not.toMatch(/Greet them in one warm line/);
+  });
+});
+
+describe("guided flows", () => {
+  it("the onboarding arc is carried by the Runtime, so its module is not in the constitution", () => {
+    expect(guidedExperienceFor("onboarding")).toBe("welcome");
+    expect(loadFlowConstitution("onboarding")).not.toMatch(/Opening:/);
+    expect(loadFlowConstitution("onboarding")).toMatch(/WHO YOU ARE/);
+    expect(guidedExperienceFor("morning")).toBeNull();
   });
 });

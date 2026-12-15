@@ -1,4 +1,4 @@
-import { isModularFlow, loadFlowConstitution } from "@/lib/voice/connectPrompt";
+import { guidedExperienceFor, isModularFlow, loadFlowConstitution } from "@/lib/voice/connectPrompt";
 import { SESSION_GUARDRAILS } from "@/lib/voice/directive";
 import type { VoiceConnectFlow } from "@/lib/voice/connectToken";
 
@@ -53,7 +53,12 @@ export function buildTurnPayload(input: RuntimeTextTurnInput) {
     current_sanitized_message: input.text,
     message_parts: [{ type: "text", text: input.text }],
     canonical_history: history,
-    trusted_user_context: { user_id: input.userId, timezone: input.timezone, medium: "mobile_text" },
+    trusted_user_context: {
+      user_id: input.userId,
+      timezone: input.timezone,
+      medium: "mobile_text",
+      ...(guidedExperienceFor(input.flow) ? { guided_experience: guidedExperienceFor(input.flow) } : {}),
+    },
     medium: "mobile_text",
     application_context: buildApplicationContext(input.flow, input.displayName, input.directive),
   };

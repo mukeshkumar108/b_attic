@@ -10,8 +10,18 @@ export const isModularFlow = (flow: string): flow is ModularFlow => (MODULAR_FLO
 const MODULE_DIR = "src/lib/llm/prompts/modules";
 const moduleText = (name: string) => loadPromptMdStrict(`${MODULE_DIR}/${name}.md`).trim();
 
+/**
+ * Flows whose arc the shared Runtime carries as a guided experience (declared in the Runtime's Bloom definition, see Runtime
+ * records R-016). The app only says which experience to start; the stages, transitions and progress are the Runtime's, so a
+ * spoken start and a typed continuation are one experience. For these flows the flow's own module is not sent (the arc would
+ * be carried twice).
+ */
+export const GUIDED_EXPERIENCE_FOR_FLOW: Partial<Record<string, string>> = { onboarding: "welcome" };
+export const guidedExperienceFor = (flow: string): string | null => GUIDED_EXPERIENCE_FOR_FLOW[flow] ?? null;
+
 export function composeModularPrompt(flow: ModularFlow): string {
-  return [moduleText("kernel"), moduleText("product"), moduleText(flow), moduleText("rules")].join("\n\n");
+  const own = guidedExperienceFor(flow) ? [] : [moduleText(flow)];
+  return [moduleText("kernel"), moduleText("product"), ...own, moduleText("rules")].join("\n\n");
 }
 
 const IDENTITY_KERNEL_PATH = "src/lib/llm/prompts/voice_identity_kernel_v1.md";
